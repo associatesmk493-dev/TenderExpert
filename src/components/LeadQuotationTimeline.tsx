@@ -45,6 +45,28 @@ const blank = {
   payment_model: "80_20",
 };
 
+// The lead's value is the sum of the latest live quotation of every order (plus the general one),
+// not just whichever quotation was saved last.
+const LIVE = ["draft", "sent", "viewed", "accepted"];
+export function quotedTotals(rows: any[]) {
+  const latest = new Map<string, any>();
+  for (const r of rows) {
+    if (!LIVE.includes(r.status)) continue;
+    const key = r.project_id || "general";
+    const cur = latest.get(key);
+    if (!cur || Number(r.version || 1) > Number(cur.version || 1) || (Number(r.version || 1) === Number(cur.version || 1) && String(r.created_at) > String(cur.created_at))) latest.set(key, r);
+  }
+  let subtotal = 0, withGst = 0;
+  for (const r of latest.values()) {
+    const sub = Number(r.subtotal) || 0;
+    subtotal += sub;
+    withGst += sub * (1 + (Number(r.gst_rate) || 0) / 100);
+  }
+  subtotal = Math.round(subtotal * 100) / 100;
+  withGst = Math.round(withGst * 100) / 100;
+  return { subtotal, withGst, rate: subtotal > 0 ? Math.round((withGst / subtotal - 1) * 10000) / 100 : 0, count: latest.size };
+}
+
 export default function LeadQuotationTimeline({
   leadId,
   organizationName,
@@ -61,8 +83,9 @@ export default function LeadQuotationTimeline({
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(blank);
+  const [leadValue, setLeadValue] = useState<number | null>(null);
   const load = async () => {
-    const [proposals, projects] = await Promise.all([
+    const [proposals, projects, leadRow] = await Promise.all([
       supabase
         .from("b2g_proposals" as any)
         .select("*,b2g_projects(project_name,order_number)")
@@ -73,7 +96,9 @@ export default function LeadQuotationTimeline({
         .select("id,project_name,order_number,payment_model")
         .eq("lead_id", leadId)
         .order("created_at", { ascending: false }),
+      supabase.from("b2g_leads" as any).select("proposal_value").eq("id", leadId).maybeSingle(),
     ]);
+    setLeadValue(leadRow.data ? Number((leadRow.data as any).proposal_value || 0) : null);
     setRows((proposals.data as any[]) || []);
     setOrders((projects.data as any[]) || []);
   };
@@ -86,6 +111,35 @@ export default function LeadQuotationTimeline({
     .filter((row) => (row.project_id || null) === targetProject)
     .sort((a, b) => Number(b.version || 1) - Number(a.version || 1));
   const nextVersion = Number(sameOrder[0]?.version || 0) + 1;
+
+  const syncLeadValue = async () => {
+    const { data: all } = await supabase.from("b2g_proposals" as any).select("project_id,version,subtotal,gst_rate,status,created_at").eq("lead_id", leadId);
+    const t = quotedTotals((all as any[]) || []);
+    if (!(t.subtotal > 0)) return false;
+    const { data: current } = await supabase.from("b2g_leads" as any).select("probability,expected_revenue").eq("id", leadId).single();
+    const { result } = await writeWithFallback(
+      (body) => supabase.from("b2g_leads" as any).update(body).eq("id", leadId),
+      {
+        proposal_value: t.subtotal,
+        proposal_gst_rate: t.rate,
+        total_amount: t.withGst,
+        // After the client's go-ahead, expected is the agreed amount and is left alone.
+        expected_revenue:
+          Number((current as any)?.probability ?? 0) >= 100
+            ? Number((current as any)?.expected_revenue || 0)
+            : (t.subtotal * Number((current as any)?.probability ?? 0)) / 100,
+      },
+    );
+    return !result.error;
+  };
+  const quoted = quotedTotals(rows);
+  const mismatch = leadValue !== null && quoted.subtotal > 0 && Math.abs(quoted.subtotal - leadValue) > 1;
+  const fixValue = async () => {
+    const ok = await syncLeadValue();
+    toast({ title: ok ? "Lead value updated" : "Could not update the lead value", variant: ok ? undefined : "destructive" });
+    load();
+    onChanged?.();
+  };
 
   const save = async () => {
     const subtotal = Number(form.subtotal);
@@ -131,34 +185,8 @@ export default function LeadQuotationTimeline({
       });
       return;
     }
-    // Keep the lead's commercials in step with the latest quotation.
-    let synced = false;
-    if (["draft", "sent", "viewed", "accepted"].includes(form.status)) {
-      const { data: current } = await supabase
-        .from("b2g_leads" as any)
-        .select("probability,expected_revenue")
-        .eq("id", leadId)
-        .single();
-      const rate = Number(form.gst_rate) || 0;
-      const { result } = await writeWithFallback(
-        (body) =>
-          supabase
-            .from("b2g_leads" as any)
-            .update(body)
-            .eq("id", leadId),
-        {
-          proposal_value: subtotal,
-          proposal_gst_rate: rate,
-          total_amount: Math.round(subtotal * (1 + rate / 100) * 100) / 100,
-          // After the client's go-ahead, expected is the agreed amount and is left alone.
-          expected_revenue:
-            Number((current as any)?.probability ?? 0) >= 100
-              ? Number((current as any)?.expected_revenue || 0)
-              : (subtotal * Number((current as any)?.probability ?? 0)) / 100,
-        },
-      );
-      synced = !result.error;
-    }
+    // Keep the lead's commercials in step with ALL live quotations (latest version of each order).
+    const synced = await syncLeadValue();
     toast({
       title: nextVersion > 1 ? `Revision V${nextVersion} saved` : "Quotation saved",
       description: synced
@@ -189,6 +217,12 @@ export default function LeadQuotationTimeline({
           Add a quotation any time — even before an order exists. Adding another
           one for the same order records it as the next revision.
         </p>
+        {mismatch && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+            <span>Quotations add up to <b>{money(quoted.subtotal)}</b> (before GST, {quoted.count} order{quoted.count === 1 ? "" : "s"}), but the lead shows <b>{money(leadValue || 0)}</b>.</span>
+            <Button size="sm" onClick={fixValue}>Update lead value</Button>
+          </div>
+        )}
         <div className="mt-4 overflow-x-auto">
           <div className="min-w-[850px] overflow-hidden rounded-xl border">
             <div className="grid grid-cols-7 gap-3 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-muted-foreground">

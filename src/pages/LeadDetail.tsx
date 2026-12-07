@@ -10,6 +10,7 @@ import { useReasonPrompt } from "@/components/ReasonDialog";
 import { logDeletion } from "@/lib/deletionLog";
 import { useAuth } from "@/contexts/AuthContext";
 import CompanyResearch from "@/components/CompanyResearch";
+import LeadDocuments from "@/components/LeadDocuments";
 import LeadClosure, { LeadPhases } from "@/components/LeadClosure";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -141,11 +142,10 @@ export default function LeadDetail() {
   const { askReason, reasonDialog } = useReasonPrompt();
   const [lead, setLead] = useState<any>(null),
     [acts, setActs] = useState<any[]>([]),
-    [meetings, setMeetings] = useState<any[]>([]),
     [paymentsReceived, setPaymentsReceived] = useState(0),
     [note, setNote] = useState("");
   const load = async () => {
-    const [l, a, m, p] = await Promise.all([
+    const [l, a, p] = await Promise.all([
       supabase
         .from("b2g_leads" as any)
         .select("*")
@@ -157,18 +157,12 @@ export default function LeadDetail() {
         .eq("lead_id", id)
         .order("created_at", { ascending: false }),
       supabase
-        .from("b2g_client_meetings" as any)
-        .select("id,transcript,meeting_at")
-        .eq("lead_id", id)
-        .order("meeting_at", { ascending: false }),
-      supabase
         .from("b2g_projects" as any)
         .select("b2g_payment_milestones(amount_received)")
         .eq("lead_id", id),
     ]);
     setLead(l.data);
     setActs(a.data || []);
-    setMeetings((m.data as any[]) || []);
     setPaymentsReceived(
       ((p.data as any[]) || []).reduce(
         (sum, project) =>
@@ -267,20 +261,21 @@ export default function LeadDetail() {
   };
   if (!lead) return <div className="p-8">Loading opportunity…</div>;
   const state = leadState(lead);
-  const timeline = [
-    ...acts,
-    ...meetings
-      .filter((m) => !acts.some((a) => a.description === m.transcript))
-      .map((m) => ({
-        id: `meeting-${m.id}`,
-        subject: "Meeting record",
-        description: m.transcript,
-        created_at: m.meeting_at,
-      })),
-  ].sort(
-    (a, b) =>
-      new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-  );
+  // Meetings are listed once, in "Meeting records". The activity list shows notes and other events only,
+  // and drops exact repeats (same title and text saved within a minute, e.g. from a double tap).
+  const timeline = acts
+    .filter((a) => a.activity_type !== "meeting" && !String(a.subject || "").startsWith("Meeting record"))
+    .filter(
+      (a, i, list) =>
+        !list.some(
+          (b, j) =>
+            j < i &&
+            b.subject === a.subject &&
+            (b.description || "") === (a.description || "") &&
+            Math.abs(new Date(b.created_at).getTime() - new Date(a.created_at).getTime()) < 60_000,
+        ),
+    )
+    .sort((x, y) => new Date(y.created_at).getTime() - new Date(x.created_at).getTime());
   const gstRate = Number(lead.proposal_gst_rate || 0);
   const proposalTotal =
     Math.round(Number(lead.proposal_value || 0) * (1 + gstRate / 100) * 100) /
@@ -327,7 +322,7 @@ export default function LeadDetail() {
             <p className="text-muted-foreground">
               {lead.contact_name}
               {lead.contact_designation ? ` (${lead.contact_designation})` : ""} ·{" "}
-              {lead.industry}
+              {[lead.industry, lead.industry_sub].filter(Boolean).join(" · ")}
             </p>
             <div className="flex flex-wrap gap-2 mt-2">
               <Badge>{title(lead.pipeline)}</Badge>
@@ -500,6 +495,7 @@ export default function LeadDetail() {
             author={profile?.full_name || user?.email || ""}
             onSave={(departments) => update({ departments })}
           />
+          <LeadDocuments lead={lead} onBoqSave={(boq_link) => update({ boq_link })} />
           <CompanyResearch
             value={lead.company_research}
             onSave={(company_research) => update({ company_research: company_research || null })}
@@ -676,7 +672,7 @@ export default function LeadDetail() {
           <Card className="border-0 shadow-sm">
             <CardContent className="p-5">
               <div className="flex items-center justify-between">
-                <h2 className="font-bold">Activity & meeting notes</h2>
+                <h2 className="font-bold">Activity & notes</h2>
                 <Badge variant="secondary">{timeline.length} records</Badge>
               </div>
               <div className="flex gap-2 mt-4">

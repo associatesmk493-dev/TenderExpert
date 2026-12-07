@@ -69,15 +69,18 @@ export default function LeadOrdersManager({
     Promise.all([
       supabase
         .from("b2g_projects" as any)
-        .select("*,b2g_payment_milestones(*),b2g_proposals(*)")
+        .select("*,b2g_payment_milestones(*)")
         .eq("lead_id", leadId)
         .order("created_at", { ascending: false }),
       supabase
         .from("b2g_project_pnl" as any)
         .select("*")
         .eq("lead_id", leadId),
-    ]).then(([o, p]) => {
-      setOrders(o.data || []);
+      supabase.from("b2g_proposals" as any).select("*").eq("lead_id", leadId),
+    ]).then(([o, p, q]) => {
+      // Quotations are matched to orders here, so the count never depends on a database embed.
+      const quotes: any[] = (q.data as any[]) || [];
+      setOrders((o.data || []).map((order: any) => ({ ...order, b2g_proposals: quotes.filter((x) => x.project_id === order.id) })));
       setPnl(p.data || []);
     });
   useEffect(() => {
@@ -105,7 +108,7 @@ export default function LeadOrdersManager({
         variant: "destructive",
       });
     await supabase.rpc("generate_payment_milestones" as any, {
-      target_project: data.id,
+      target_project: (data as any).id,
     });
     setOpen(false);
     setForm(blankOrder);

@@ -8,12 +8,26 @@ export const LEAD_SOURCES = [
   'justdial',
   'tender_portal',
   'event',
+  'social_media',
+  'linkedin',
+  'cold_call',
+  'cold_email',
+  'collaboration',
+  'partner',
+  'existing_client',
+  'advertisement',
+  'other',
 ] as const;
 
 const SOURCE_LABELS: Record<string, string> = {
   indiamart: 'IndiaMART',
   justdial: 'JustDial',
   whatsapp: 'WhatsApp',
+  linkedin: 'LinkedIn',
+  social_media: 'Social media',
+  cold_call: 'Cold call',
+  cold_email: 'Cold email',
+  existing_client: 'Existing client',
 };
 
 export const sourceLabel = (value?: string | null) =>
@@ -32,6 +46,18 @@ export const INDUSTRIES = [
   'Industrial Products',
   'Other',
 ];
+
+// Suggestions for the "Type / sub-category" box under Industry. Anything else can be typed.
+export const INDUSTRY_SUBTYPES: Record<string, string[]> = {
+  Manufacturing: ['Valves', 'Pumps', 'Pipes & fittings', 'Seals & gaskets', 'Electrical equipment', 'Automation & instrumentation', 'Tools & equipment', 'Water treatment equipment', 'Building materials', 'Chemicals', 'Fabrication / metal works'],
+  'Industrial Products': ['Valves', 'Pumps', 'Blowers & compressors', 'Safety equipment', 'Pipes & fittings', 'Instrumentation'],
+  'Water & Wastewater': ['Treatment plants', 'Pumping systems', 'Pipes & valves', 'Metering', 'Consultancy'],
+  Infrastructure: ['Roads & bridges', 'Buildings', 'Water supply', 'Power', 'Railways'],
+  Contractor: ['Civil', 'Electrical', 'Mechanical', 'Plumbing & MEP'],
+  Engineering: ['Design & consultancy', 'EPC', 'Machine building'],
+  Technology: ['Software', 'IoT / automation', 'Hardware'],
+  Healthcare: ['Equipment', 'Consumables', 'Hospitals'],
+};
 
 export const SERVICES = [
   'Brand / Product Approval',
