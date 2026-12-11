@@ -283,15 +283,24 @@ export default function LeadDetail() {
   const receivedShown =
     paymentsReceived > 0 ? paymentsReceived : Number(lead.received_amount || 0);
   const goAhead = Number(lead.probability) >= 100;
-  const commercialPatch = (value: number, rate: number) => ({
-    proposal_value: value,
-    proposal_gst_rate: rate,
-    total_amount: Math.round(value * (1 + rate / 100) * 100) / 100,
-    // Once the client has given a go-ahead, "expected" is the amount they agreed, not a % of the proposal.
-    expected_revenue: goAhead
-      ? Number(lead.expected_revenue || 0)
-      : (value * Number(lead.probability)) / 100,
-  });
+  // Payment terms: the share of the total the client pays up front (advance / first payment). Empty = custom amount.
+  const advancePct = Number(lead.advance_percent) > 0 ? Number(lead.advance_percent) : 0;
+  const agreedFor = (total: number, pct: number) => Math.round(total * pct) / 100;
+  const advanceAmount = advancePct ? agreedFor(proposalTotal, advancePct) : 0;
+  const commercialPatch = (value: number, rate: number) => {
+    const total = Math.round(value * (1 + rate / 100) * 100) / 100;
+    return {
+      proposal_value: value,
+      proposal_gst_rate: rate,
+      total_amount: total,
+      // After a go-ahead, "expected" is the amount the client agreed. With payment terms it follows the total.
+      expected_revenue: goAhead
+        ? advancePct
+          ? agreedFor(total, advancePct)
+          : Number(lead.expected_revenue || 0)
+        : (value * Number(lead.probability)) / 100,
+    };
+  };
   return (
     <div className="min-h-full bg-slate-50/60 p-4 md:p-7">
       <button
@@ -793,7 +802,7 @@ export default function LeadDetail() {
                       v === "yes"
                         ? {
                             probability: 100,
-                            expected_revenue: Number(lead.expected_revenue) || 0,
+                            expected_revenue: advancePct ? advanceAmount : Number(lead.expected_revenue) || 0,
                           }
                         : { probability: 0, expected_revenue: 0 },
                     )
@@ -809,27 +818,68 @@ export default function LeadDetail() {
                 </Select>
               </div>
               {goAhead && (
+                <div className="mt-3">
+                  <label className="text-xs text-muted-foreground">
+                    Payment terms (advance / first payment)
+                  </label>
+                  <Select
+                    value={advancePct ? String(advancePct) : "custom"}
+                    onValueChange={(v) =>
+                      v === "custom"
+                        ? update({ advance_percent: null })
+                        : update({
+                            advance_percent: Number(v),
+                            expected_revenue: agreedFor(proposalTotal, Number(v)),
+                          })
+                    }
+                  >
+                    <SelectTrigger className="mt-1">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="custom">Custom amount (type it)</SelectItem>
+                      {[100, 75, 50, 40, 30, 25, 20, 10].map((p) => (
+                        <SelectItem key={p} value={String(p)}>
+                          {p === 100 ? "100% upfront" : `${p}% advance, ${100 - p}% later`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              {goAhead && (
                 <label className="mt-3 block">
                   <span className="text-xs text-muted-foreground">
                     Amount agreed by the client (advance / approved)
                   </span>
                   <Input
-                    key={String(lead.expected_revenue)}
+                    key={`${lead.expected_revenue}-${advancePct}`}
                     className="mt-1"
                     type="number"
                     min="0"
                     defaultValue={lead.expected_revenue || 0}
-                    onBlur={(e) =>
-                      update({ expected_revenue: Number(e.target.value || 0) })
-                    }
+                    onBlur={(e) => {
+                      const v = Number(e.target.value || 0);
+                      if (v === Number(lead.expected_revenue || 0)) return;
+                      // Typing an amount by hand means the terms are custom.
+                      update({ expected_revenue: v, advance_percent: null });
+                    }}
                   />
-                  <button
-                    type="button"
-                    className="mt-1 text-xs font-medium text-primary hover:underline"
-                    onClick={() => update({ expected_revenue: proposalTotal })}
-                  >
-                    Use proposal total ({money(proposalTotal)})
-                  </button>
+                  {advancePct ? (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      {advancePct}% of {money(proposalTotal)} = {money(advanceAmount)} now,{" "}
+                      {money(Math.max(0, proposalTotal - advanceAmount))} later. Updates by itself when the proposal
+                      value or GST changes.
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      className="mt-1 text-xs font-medium text-primary hover:underline"
+                      onClick={() => update({ expected_revenue: proposalTotal })}
+                    >
+                      Use proposal total ({money(proposalTotal)})
+                    </button>
+                  )}
                 </label>
               )}
               <p className="font-bold mt-4">

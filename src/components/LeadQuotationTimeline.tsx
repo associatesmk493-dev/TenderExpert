@@ -116,17 +116,21 @@ export default function LeadQuotationTimeline({
     const { data: all } = await supabase.from("b2g_proposals" as any).select("project_id,version,subtotal,gst_rate,status,created_at").eq("lead_id", leadId);
     const t = quotedTotals((all as any[]) || []);
     if (!(t.subtotal > 0)) return false;
-    const { data: current } = await supabase.from("b2g_leads" as any).select("probability,expected_revenue").eq("id", leadId).single();
+    let { data: current } = await supabase.from("b2g_leads" as any).select("probability,expected_revenue,advance_percent").eq("id", leadId).single();
+    if (!current) ({ data: current } = await supabase.from("b2g_leads" as any).select("probability,expected_revenue").eq("id", leadId).single()); // advance_percent column not added yet
+    const advance = Number((current as any)?.advance_percent) || 0;
     const { result } = await writeWithFallback(
       (body) => supabase.from("b2g_leads" as any).update(body).eq("id", leadId),
       {
         proposal_value: t.subtotal,
         proposal_gst_rate: t.rate,
         total_amount: t.withGst,
-        // After the client's go-ahead, expected is the agreed amount and is left alone.
+        // After the client's go-ahead, expected is the agreed amount: follow the payment terms if set, else leave it alone.
         expected_revenue:
           Number((current as any)?.probability ?? 0) >= 100
-            ? Number((current as any)?.expected_revenue || 0)
+            ? advance
+              ? Math.round(t.withGst * advance) / 100
+              : Number((current as any)?.expected_revenue || 0)
             : (t.subtotal * Number((current as any)?.probability ?? 0)) / 100,
       },
     );
