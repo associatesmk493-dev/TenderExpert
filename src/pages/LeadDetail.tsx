@@ -464,6 +464,9 @@ export default function LeadDetail() {
                     [lead.city, lead.state].filter(Boolean).join(", ") || "—"
                   }
                 />
+                <div className="sm:col-span-2">
+                  <Info label="Address" value={lead.address || "—"} />
+                </div>
                 <Info
                   label="Source"
                   value={
