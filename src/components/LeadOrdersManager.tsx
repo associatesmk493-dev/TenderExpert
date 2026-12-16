@@ -25,18 +25,17 @@ import {
 import {
   Banknote,
   FileText,
-  IndianRupee,
+  Pencil,
   Plus,
   Receipt,
   RefreshCw,
-  TrendingUp,
+  Trash2,
 } from "lucide-react";
-const money = (v: number) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(v || 0);
+import OrderEntries from "@/components/OrderEntries";
+import { useReasonPrompt } from "@/components/ReasonDialog";
+import { logDeletion } from "@/lib/deletionLog";
+import { writeWithFallback, skippedMessage } from "@/lib/writeWithFallback";
+import { ORDER_STATUS, PAYMENT_MODELS, completionWarning, money, nextOrderNumber, payLabel, statusLabel, statusPatch } from "@/lib/orders";
 const nice = (v: string) =>
   v?.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const blankOrder = {
@@ -64,7 +63,11 @@ export default function LeadOrdersManager({
     [open, setOpen] = useState(false),
     [form, setForm] = useState(blankOrder),
     [action, setAction] = useState<{ type: string; order: any } | null>(null),
-    [actionForm, setActionForm] = useState<any>({});
+    [actionForm, setActionForm] = useState<any>({}),
+    [editing, setEditing] = useState<any | null>(null),
+    [editForm, setEditForm] = useState<any>(blankOrder),
+    [expenses, setExpenses] = useState<any[]>([]);
+  const { askReason, reasonDialog } = useReasonPrompt();
   const load = () =>
     Promise.all([
       supabase
@@ -77,7 +80,9 @@ export default function LeadOrdersManager({
         .select("*")
         .eq("lead_id", leadId),
       supabase.from("b2g_proposals" as any).select("*").eq("lead_id", leadId),
-    ]).then(([o, p, q]) => {
+      supabase.from("b2g_expenses" as any).select("project_id,amount,gst,payment_status").not("project_id", "is", null).limit(5000),
+    ]).then(([o, p, q, x]) => {
+      setExpenses((x.data as any[]) || []);
       // Quotations are matched to orders here, so the count never depends on a database embed.
       const quotes: any[] = (q.data as any[]) || [];
       setOrders((o.data || []).map((order: any) => ({ ...order, b2g_proposals: quotes.filter((x) => x.project_id === order.id) })));
@@ -86,6 +91,80 @@ export default function LeadOrdersManager({
   useEffect(() => {
     load();
   }, [leadId]);
+  // Order numbers are suggested automatically (next ORD-number across all orders); the person can still change it.
+  useEffect(() => {
+    if (open && !form.order_number) nextOrderNumber().then((n) => setForm((f) => (f.order_number ? f : { ...f, order_number: n })));
+  }, [open]);
+
+  const figures = (order: any) => {
+    const ms = order.b2g_payment_milestones || [];
+    const invoice = ms.reduce((s: number, m: any) => s + Number(m.amount) + Number(m.gst_amount), 0);
+    const received = ms.reduce((s: number, m: any) => s + Number(m.amount_received), 0);
+    const vendorDue = expenses.filter((e) => e.project_id === order.id && e.payment_status === "pending").reduce((s, e) => s + Number(e.amount) + Number(e.gst || 0), 0);
+    return { invoice, received, customerDue: Math.max(0, invoice - received), vendorDue };
+  };
+
+  const changeStatus = async (order: any, status: string) => {
+    if (status === order.status) return;
+    if (status === "completed") {
+      const f = figures(order);
+      if (!window.confirm(completionWarning(order.project_name, f.customerDue, f.vendorDue))) return;
+    }
+    const { error } = await supabase.from("b2g_projects" as any).update(statusPatch(status, order)).eq("id", order.id);
+    if (error) return toast({ title: "Status not changed", description: error.message, variant: "destructive" });
+    toast({ title: `Order marked ${statusLabel(status).toLowerCase()}` });
+    load();
+  };
+
+  const beginEdit = (order: any) => {
+    setEditForm({
+      order_number: order.order_number || "", project_name: order.project_name || "", scope: order.scope || "", payment_model: order.payment_model,
+      contract_value: String(order.contract_value ?? ""), estimated_cost: String(order.estimated_cost ?? ""), start_date: order.start_date || "",
+      target_completion_date: order.target_completion_date || "", expected_close_date: order.expected_close_date || "",
+    });
+    setEditing(order);
+  };
+  const saveEdit = async () => {
+    if (!editing) return;
+    const f = editForm, o = editing, fig = figures(o);
+    const patch = {
+      order_number: f.order_number.trim() || null, project_name: f.project_name.trim(), scope: f.scope || null, payment_model: f.payment_model,
+      contract_value: Number(f.contract_value || 0), estimated_cost: Number(f.estimated_cost || 0),
+      start_date: f.start_date || null, target_completion_date: f.target_completion_date || null, expected_close_date: f.expected_close_date || null,
+    };
+    const scheduleChanged = patch.payment_model !== o.payment_model || patch.contract_value !== Number(o.contract_value) || patch.start_date !== (o.start_date || null) || patch.target_completion_date !== (o.target_completion_date || null);
+    const { result, skipped } = await writeWithFallback((body) => supabase.from("b2g_projects" as any).update(body).eq("id", o.id), patch);
+    if (result.error) return toast({ title: "Order not saved", description: /order_number|duplicate|unique/i.test(result.error.message) ? "Another order of this client already uses that order number." : result.error.message, variant: "destructive" });
+    let note = skippedMessage(skipped);
+    if (scheduleChanged) {
+      if (fig.received > 0) note = "Order saved. The payment schedule was left as it is because money has already been received; edit it under “View, edit or delete entries”.";
+      else {
+        // Nothing received yet, so the payment schedule can safely be rebuilt from the new value and terms.
+        await supabase.from("b2g_payment_milestones" as any).delete().eq("project_id", o.id);
+        await supabase.rpc("generate_payment_milestones" as any, { target_project: o.id });
+        note = "Payment schedule rebuilt from the new value and terms.";
+      }
+    }
+    setEditing(null);
+    toast({ title: "Order updated", description: note });
+    load();
+  };
+
+  const deleteOrder = async (order: any) => {
+    const f = figures(order);
+    if (f.received > 0) return toast({ title: "This order has payments received", description: "Delete those receipts first (View, edit or delete entries), or mark the order Cancelled instead.", variant: "destructive" });
+    const quoteCount = (order.b2g_proposals || []).length, expenseCount = expenses.filter((e) => e.project_id === order.id).length;
+    const reason = await askReason({ title: `Delete order “${order.project_name}”?`, description: `Its payment schedule${quoteCount ? `, ${quoteCount} quotation(s)` : ""}${expenseCount ? ` and ${expenseCount} expense(s)` : ""} will be deleted too. This cannot be undone.`, confirmLabel: "Delete order" });
+    if (!reason) return;
+    await supabase.from("b2g_proposals" as any).delete().eq("project_id", order.id);
+    await supabase.from("b2g_expenses" as any).delete().eq("project_id", order.id);
+    const { error } = await supabase.from("b2g_projects" as any).delete().eq("id", order.id);
+    if (error) return toast({ title: "Order not deleted", description: error.message, variant: "destructive" });
+    logDeletion("order", `${order.project_name} (${order.order_number || "no number"})`, reason, leadId);
+    toast({ title: "Order deleted" });
+    load();
+  };
+
   const createOrder = async () => {
     const { data, error } = await supabase
       .from("b2g_projects" as any)
@@ -135,12 +214,15 @@ export default function LeadOrdersManager({
               gst: "",
               paid_on: new Date().toISOString().slice(0, 10),
               description: "",
+              payment_status: "paid",
+              due_date: "",
             },
     );
   };
   const saveAction = async () => {
     if (!action) return;
     let result: any;
+    let skippedNote: string | undefined;
     if (action.type === "quotation") {
       const previous = [...(action.order.b2g_proposals || [])].sort(
         (a, b) => b.version - a.version,
@@ -175,16 +257,21 @@ export default function LeadOrdersManager({
           created_by: user?.id,
         });
     } else {
-      result = await supabase
-        .from("b2g_expenses" as any)
-        .insert({
+      // "To be paid" needs the latest database update; without it the expense is still saved (as paid).
+      const saved = await writeWithFallback(
+        (body) => supabase.from("b2g_expenses" as any).insert(body),
+        {
           ...actionForm,
+          due_date: actionForm.due_date || null,
           project_id: action.order.id,
           category_id: null,
           amount: Number(actionForm.amount),
           gst: Number(actionForm.gst || 0),
           created_by: user?.id,
-        });
+        },
+      );
+      result = saved.result;
+      skippedNote = skippedMessage(saved.skipped);
     }
     if (result.error)
       return toast({
@@ -193,7 +280,7 @@ export default function LeadOrdersManager({
         variant: "destructive",
       });
     setAction(null);
-    toast({ title: "Commercial record saved" });
+    toast({ title: "Commercial record saved", description: skippedNote });
     load();
   };
   return (
@@ -256,16 +343,9 @@ export default function LeadOrdersManager({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {[
-                          "80_20",
-                          "70_30",
-                          "50_50",
-                          "milestone",
-                          "monthly_retainer",
-                          "success_fee",
-                        ].map((v) => (
+                        {PAYMENT_MODELS.map((v) => (
                           <SelectItem key={v} value={v}>
-                            {nice(v)}
+                            {payLabel(v)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -330,32 +410,32 @@ export default function LeadOrdersManager({
           </div>
         </div>
         <div className="space-y-3 mt-5">
-          {orders.map((order) => {
+          {orders.map((order, index) => {
             const financial =
               pnl.find((row) => row.project_id === order.id) || {};
             const milestones = order.b2g_payment_milestones || [],
-              invoice = milestones.reduce(
-                (s: any, m: any) => s + Number(m.amount) + Number(m.gst_amount),
-                0,
-              ),
-              received = milestones.reduce(
-                (s: any, m: any) => s + Number(m.amount_received),
-                0,
-              ),
-              proposals = order.b2g_proposals || [];
+              { invoice, received, vendorDue } = figures(order),
+              proposals = order.b2g_proposals || [],
+              latestQuote = [...proposals].sort((a: any, b: any) => Number(b.version || 1) - Number(a.version || 1))[0];
             return (
               <div key={order.id} className="rounded-2xl border p-4">
                 <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
                   <div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-muted-foreground">#{orders.length - index}</span>
                       <h3 className="font-bold">{order.project_name}</h3>
                       <Badge variant="secondary">
                         {order.order_number || "No order no."}
                       </Badge>
-                      <Badge>{nice(order.status)}</Badge>
+                      <Select value={order.status || "planned"} onValueChange={(v) => changeStatus(order, v)}>
+                        <SelectTrigger className="h-7 w-32 text-xs"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {ORDER_STATUS.map((s) => <SelectItem key={s} value={s}>{statusLabel(s)}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
                     </div>
                     <p className="text-xs text-muted-foreground mt-1">
-                      {nice(order.payment_model)} · expected close{" "}
+                      Payment terms: {payLabel(order.payment_model)} · expected close{" "}
                       {order.expected_close_date || "not set"}
                     </p>
                   </div>
@@ -385,9 +465,15 @@ export default function LeadOrdersManager({
                       <Receipt className="h-3.5 w-3.5 mr-1" />
                       Expense
                     </Button>
+                    <Button size="sm" variant="ghost" title="Edit this order" onClick={() => beginEdit(order)}>
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button size="sm" variant="ghost" className="text-rose-600" title="Delete this order" onClick={() => deleteOrder(order)}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mt-4">
+                <div className={`grid grid-cols-2 gap-3 mt-4 ${vendorDue > 0 ? "md:grid-cols-6" : "md:grid-cols-5"}`}>
                   <Stat
                     label="Order value"
                     value={money(order.contract_value)}
@@ -398,6 +484,7 @@ export default function LeadOrdersManager({
                     label="Outstanding"
                     value={money(Math.max(0, invoice - received))}
                   />
+                  {vendorDue > 0 && <Stat label="Vendor payable" value={money(vendorDue)} />}
                   <Stat
                     label="Margin"
                     value={`${money(financial.margin_amount)} (${financial.margin_pct || 0}%)`}
@@ -407,6 +494,24 @@ export default function LeadOrdersManager({
                   {proposals.length} quotation version(s) · {milestones.length}{" "}
                   payment milestone(s)
                 </div>
+                {latestQuote ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Latest quotation: <b>{money(Number(latestQuote.subtotal))}</b> ({nice(latestQuote.status)})
+                    {Math.abs(Number(latestQuote.subtotal) - Number(order.contract_value)) > 1 && (
+                      <span className="text-amber-700"> · differs from the order value {money(Number(order.contract_value))}</span>
+                    )}
+                  </p>
+                ) : (
+                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    No quotation is recorded for this order yet. Press <b>Quotation</b> above to add the one you sent, so the quoted value and the order value can be compared.
+                  </p>
+                )}
+                {order.status === "completed" && (figures(order).customerDue > 0 || vendorDue > 0) && (
+                  <p className="mt-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800">
+                    Order completed, but money is still open: {money(figures(order).customerDue)} to collect from the client{vendorDue > 0 ? `, ${money(vendorDue)} to pay to vendors` : ""}.
+                  </p>
+                )}
+                <OrderEntries order={order} leadId={leadId} onChanged={load} />
               </div>
             );
           })}
@@ -556,6 +661,25 @@ export default function LeadOrdersManager({
                     }
                   />
                 </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Select
+                    value={actionForm.payment_status || "paid"}
+                    onValueChange={(v) => setActionForm({ ...actionForm, payment_status: v })}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="paid">Already paid to vendor</SelectItem>
+                      <SelectItem value="pending">To be paid (vendor balance)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    type="date"
+                    title="Due date, if to be paid"
+                    disabled={(actionForm.payment_status || "paid") !== "pending"}
+                    value={actionForm.due_date || ""}
+                    onChange={(e) => setActionForm({ ...actionForm, due_date: e.target.value })}
+                  />
+                </div>
                 <Textarea
                   placeholder="Expense description"
                   value={actionForm.description || ""}
@@ -571,6 +695,40 @@ export default function LeadOrdersManager({
             <Button onClick={saveAction}>
               Save {action ? nice(action.type) : ""}
             </Button>
+          </DialogContent>
+        </Dialog>
+        {reasonDialog}
+        <Dialog open={!!editing} onOpenChange={(v) => !v && setEditing(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Edit order</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <Input placeholder="Order number" value={editForm.order_number} onChange={(e) => setEditForm({ ...editForm, order_number: e.target.value })} />
+                <Input placeholder="Order / project name" value={editForm.project_name} onChange={(e) => setEditForm({ ...editForm, project_name: e.target.value })} />
+              </div>
+              <Textarea placeholder="Scope of work" value={editForm.scope} onChange={(e) => setEditForm({ ...editForm, scope: e.target.value })} />
+              <div className="grid grid-cols-2 gap-3">
+                <Select value={editForm.payment_model} onValueChange={(v) => setEditForm({ ...editForm, payment_model: v })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {PAYMENT_MODELS.map((v) => <SelectItem key={v} value={v}>{payLabel(v)}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Input type="number" placeholder="Order value" value={editForm.contract_value} onChange={(e) => setEditForm({ ...editForm, contract_value: e.target.value })} />
+                <Input type="number" placeholder="Estimated cost" value={editForm.estimated_cost} onChange={(e) => setEditForm({ ...editForm, estimated_cost: e.target.value })} />
+                <Input type="date" title="Expected close" value={editForm.expected_close_date} onChange={(e) => setEditForm({ ...editForm, expected_close_date: e.target.value })} />
+                <Input type="date" title="Start date" value={editForm.start_date} onChange={(e) => setEditForm({ ...editForm, start_date: e.target.value })} />
+                <Input type="date" title="Target completion" value={editForm.target_completion_date} onChange={(e) => setEditForm({ ...editForm, target_completion_date: e.target.value })} />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                If nothing has been received yet, changing the value, payment terms or dates rebuilds the payment schedule automatically.
+              </p>
+              <Button className="w-full" disabled={!editForm.project_name || !editForm.contract_value} onClick={saveEdit}>
+                Save order
+              </Button>
+            </div>
           </DialogContent>
         </Dialog>
       </CardContent>
