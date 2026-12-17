@@ -467,6 +467,12 @@ export default function LeadDetail() {
                 <div className="sm:col-span-2">
                   <Info label="Address" value={lead.address || "—"} />
                 </div>
+                {lead.source === "collaboration" && (
+                  <>
+                    <Info label="Collaboration with" value={lead.collaboration_partner || "Not added yet (Edit lead)"} />
+                    <Info label="Sharing / expense terms" value={lead.collaboration_terms || "—"} />
+                  </>
+                )}
                 <Info
                   label="Source"
                   value={

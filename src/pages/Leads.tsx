@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
+import PartnerSummary from '@/components/PartnerSummary';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -86,7 +87,7 @@ export default function Leads() {
           inLeadsList(x) &&
           (!pipelineFilter || x.pipeline === pipelineFilter) &&
           (!campaignFilter || x.campaign_name === campaignFilter) &&
-          `${x.organization_name} ${x.contact_name} ${x.phone} ${x.industry}`.toLowerCase().includes(q.toLowerCase()),
+          `${x.organization_name} ${x.contact_name} ${x.phone} ${x.industry} ${x.collaboration_partner || ''}`.toLowerCase().includes(q.toLowerCase()),
       ),
     [rows, q, pipelineFilter, campaignFilter],
   );
@@ -168,6 +169,7 @@ export default function Leads() {
         <Input className="pl-9 bg-white" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search organization, contact, phone or industry" />
       </div>
 
+      <PartnerSummary leads={rows} onPick={(name) => { setQ(name); setView('all'); setPickedView(true); }} />
       <div className="mb-5 flex flex-wrap gap-2">
         {VIEWS.map(([key, label]) => (
           <Button key={key} size="sm" variant={view === key ? 'default' : 'outline'} onClick={() => { setView(key); setPickedView(true); }}>

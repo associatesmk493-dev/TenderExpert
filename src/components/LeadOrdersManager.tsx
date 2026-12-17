@@ -104,8 +104,10 @@ export default function LeadOrdersManager({
     return { invoice, received, customerDue: Math.max(0, invoice - received), vendorDue };
   };
 
+  // Older orders were marked finished only in the collection dashboard (work status), so treat those as completed here too.
+  const shownStatus = (o: any): string => (o.work_completed === "completed" && ["planned", "active", "on_hold"].includes(o.status) ? "completed" : o.status || "planned");
   const changeStatus = async (order: any, status: string) => {
-    if (status === order.status) return;
+    if (status === shownStatus(order)) return;
     if (status === "completed") {
       const f = figures(order);
       if (!window.confirm(completionWarning(order.project_name, f.customerDue, f.vendorDue))) return;
@@ -427,7 +429,7 @@ export default function LeadOrdersManager({
                       <Badge variant="secondary">
                         {order.order_number || "No order no."}
                       </Badge>
-                      <Select value={order.status || "planned"} onValueChange={(v) => changeStatus(order, v)}>
+                      <Select value={shownStatus(order)} onValueChange={(v) => changeStatus(order, v)}>
                         <SelectTrigger className="h-7 w-32 text-xs"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           {ORDER_STATUS.map((s) => <SelectItem key={s} value={s}>{statusLabel(s)}</SelectItem>)}
@@ -506,7 +508,7 @@ export default function LeadOrdersManager({
                     No quotation is recorded for this order yet. Press <b>Quotation</b> above to add the one you sent, so the quoted value and the order value can be compared.
                   </p>
                 )}
-                {order.status === "completed" && (figures(order).customerDue > 0 || vendorDue > 0) && (
+                {shownStatus(order) === "completed" && (figures(order).customerDue > 0 || vendorDue > 0) && (
                   <p className="mt-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800">
                     Order completed, but money is still open: {money(figures(order).customerDue)} to collect from the client{vendorDue > 0 ? `, ${money(vendorDue)} to pay to vendors` : ""}.
                   </p>
