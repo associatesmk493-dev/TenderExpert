@@ -107,6 +107,7 @@ const App = () => (
                   <Route path="/proforma-invoices" element={<Invoices type="proforma" />} />
                   <Route path="/tax-invoices" element={<Invoices type="tax" />} />
                   <Route path="/tenders"     element={<BusinessOperations />} />
+                  <Route path="/tender-execution" element={<BusinessOperations />} />
                   <Route path="/documents"   element={<Navigate to="/leads" replace />} />
                   <Route path="/settings"    element={<InvoiceSettings />} />
                   <Route path="/team"       element={<TeamManagement />} />

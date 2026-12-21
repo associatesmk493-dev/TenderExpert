@@ -9,13 +9,16 @@ export default function ListEditor({
   items,
   onChange,
   placeholder,
+  suggestions,
 }: {
   label: string;
   hint?: string;
   items: string[];
   onChange: (items: string[]) => void;
   placeholder?: string;
+  suggestions?: string[];
 }) {
+  const listId = suggestions ? `list-${label.replace(/\W/g, '')}` : undefined;
   const rows = items.length ? items : [''];
   return (
     <div>
@@ -28,10 +31,11 @@ export default function ListEditor({
           <Plus className="h-3.5 w-3.5" />
         </Button>
       </div>
+      {listId && <datalist id={listId}>{suggestions!.map((name) => <option key={name} value={name} />)}</datalist>}
       <div className="space-y-2">
         {rows.map((value, index) => (
           <div key={index} className="flex gap-2">
-            <Input value={value} placeholder={placeholder} onChange={(e) => onChange(rows.map((entry, i) => (i === index ? e.target.value : entry)))} />
+            <Input list={listId} value={value} placeholder={placeholder} onChange={(e) => onChange(rows.map((entry, i) => (i === index ? e.target.value : entry)))} />
             <Button
               type="button"
               size="icon"

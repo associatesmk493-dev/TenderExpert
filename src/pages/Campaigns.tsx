@@ -4,8 +4,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
-import { ArrowLeft, Building2, ChevronRight, Download, Megaphone, MapPin, Phone, Search, ThumbsUp, Trash2, Undo2, Upload, Users } from 'lucide-react';
+import { Pencil, ArrowLeft, Building2, ChevronRight, Download, Megaphone, MapPin, Phone, Search, ThumbsUp, Trash2, Undo2, Upload, Users } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { logDeletion } from '@/lib/deletionLog';
@@ -57,6 +58,64 @@ const Campaigns = () => {
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'campaign' } | { kind: 'lead'; lead: any } | null>(null);
   const [keepInterested, setKeepInterested] = useState(true);
   const [deleting, setDeleting] = useState(false);
+  const [editLead, setEditLead] = useState<any>(null);
+  const [editForm, setEditForm] = useState<Record<string, string>>({});
+  const [savingEdit, setSavingEdit] = useState(false);
+  const EDIT_FIELDS: [string, string][] = [['organization_name', 'Company'], ['contact_name', 'Contact person'], ['phone', 'Phone'], ['email', 'Email'], ['city', 'City'], ['state', 'State'], ['industry', 'Industry']];
+  const openEditLead = (lead: any) => { setEditLead(lead); setEditForm(Object.fromEntries(EDIT_FIELDS.map(([key]) => [key, lead[key] || '']))); };
+  const saveEditLead = async () => {
+    if (!editLead) return;
+    if (!editForm.organization_name?.trim()) return toast({ title: 'Enter the company name', variant: 'destructive' });
+    setSavingEdit(true);
+    const patch = Object.fromEntries(EDIT_FIELDS.map(([key]) => [key, editForm[key]?.trim() || null]));
+    const { error } = await supabase.from('b2g_leads' as any).update(patch).eq('id', editLead.id);
+    setSavingEdit(false);
+    if (error) return toast({ title: 'Could not save', description: error.message, variant: 'destructive' });
+    setLeads((current) => current.map((row) => (row.id === editLead.id ? { ...row, ...patch } : row)));
+    setEditLead(null);
+    toast({ title: 'Lead updated' });
+  };
+
+  useEffect(() => {
+    if (!user) return;
+    const fetchCampaigns = async () => {
+      setLoading(true);
+      // The database returns at most 1000 rows per request, so read the campaign tags page by page —
+      // otherwise only the first few campaigns (the ones with the most rows) would show up.
+      const PAGE = 1000;
+      const run = async (columns: string) => {
+        const all: any[] = [];
+        for (let from = 0; from < 200000; from += PAGE) {
+          let q = supabase.from('b2g_leads' as any).select(columns).not('campaign_name', 'is', null).neq('campaign_name', '').order('id').range(from, from + PAGE - 1);
+          if (!isAdmin) q = q.eq('assigned_to', user.id);
+          const page: any = await q;
+          if (page.error) return { error: page.error, data: null as any[] | null };
+          all.push(...(page.data ?? []));
+          if ((page.data ?? []).length < PAGE) break;
+        }
+        return { error: null, data: all };
+      };
+      let result: any = await run('id, campaign_name, created_at, campaign_interested');
+      if (result.error) result = await run('id, campaign_name, created_at');
+      if (result.error) {
+        toast({ title: 'Failed to load campaigns', description: result.error.message, variant: 'destructive' });
+        setLoading(false);
+        return;
+      }
+      const map: Record<string, Campaign> = {};
+      for (const row of result.data ?? []) {
+        const key = row.campaign_name as string;
+        if (!map[key]) map[key] = { name: key, count: 0, interested: 0, latest: null };
+        map[key].count += 1;
+        if (row.campaign_interested) map[key].interested += 1;
+        if (!map[key].latest || (row.created_at && row.created_at > map[key].latest!)) map[key].latest = row.created_at;
+      }
+      setCampaigns(Object.values(map).sort((a, b) => b.count - a.count));
+      setLoading(false);
+    };
+    fetchCampaigns();
+  }, [user, isAdmin, selected === null]);
+
 
   useEffect(() => {
     if (!user) return;
@@ -320,6 +379,9 @@ const Campaigns = () => {
                   </div>
                   {lead.campaign_interested && <Badge className="shrink-0 bg-emerald-100 text-emerald-700 hover:bg-emerald-100">In Leads</Badge>}
                   {lead.campaign_na && <Badge variant="secondary" className="shrink-0">NA</Badge>}
+                  <Button size="icon" variant="ghost" className="-mt-1 h-8 w-8 shrink-0 text-muted-foreground" onClick={() => openEditLead(lead)} title="Edit this lead" aria-label={`Edit ${lead.organization_name}`}>
+                    <Pencil className="h-4 w-4" />
+                  </Button>
                   <Button size="icon" variant="ghost" className="-mr-1 -mt-1 h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" onClick={() => { setDeleteReason(''); setDeleteTarget({ kind: 'lead', lead }); }} title="Delete this lead" aria-label={`Delete ${lead.organization_name}`}>
                     <Trash2 className="h-4 w-4" />
                   </Button>
@@ -375,6 +437,31 @@ const Campaigns = () => {
             </div>
           )}
         </div>
+        <Dialog open={!!editLead} onOpenChange={(v) => !v && setEditLead(null)}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Edit lead</DialogTitle></DialogHeader>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {EDIT_FIELDS.map(([key, label]) => (
+                <label key={key} className="block">
+                  <span className="text-xs text-muted-foreground">{label}</span>
+                  <Input className="mt-1" value={editForm[key] || ''} onChange={(e) => setEditForm({ ...editForm, [key]: e.target.value })} />
+                </label>
+              ))}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setEditLead(null)}>Cancel</Button>
+              <Button disabled={savingEdit} onClick={saveEditLead}>{savingEdit ? 'Saving…' : 'Save'}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        {hasMore && (
+          <div className="mt-4 text-center">
+            <Button variant="outline" disabled={leadLoading} onClick={() => loadLeads(false)}>
+              {leadLoading ? 'Loading…' : 'Load more'}
+            </Button>
+          </div>
+        )}
+
         {hasMore && (
           <div className="mt-4 text-center">
             <Button variant="outline" disabled={leadLoading} onClick={() => loadLeads(false)}>

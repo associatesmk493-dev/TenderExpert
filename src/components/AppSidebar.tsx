@@ -37,6 +37,7 @@ export function AppSidebar() {
     { title: 'Proforma Invoices', url: '/proforma-invoices', icon: FileText },
     { title: 'Tax Invoices', url: '/tax-invoices', icon: Receipt },
     { title: 'Tender Opportunities', url: '/tenders', icon: Landmark },
+    { title: 'Tender Execution', url: '/tender-execution', icon: Landmark },
     { title: 'Campaigns', url: '/campaigns', icon: Megaphone },
   ];
 

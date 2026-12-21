@@ -251,13 +251,44 @@ export default function LeadOrdersManager({
           created_by: user?.id,
         });
     } else if (action.type === "receipt") {
-      result = await supabase
-        .from("b2g_payment_receipts" as any)
-        .insert({
-          ...actionForm,
-          amount: Number(actionForm.amount),
-          created_by: user?.id,
+      // A milestone cannot take more than it is worth. If the client paid a little more than the
+      // selected milestone is still due, the extra goes to the next milestones instead of failing.
+      const paid = Number(actionForm.amount);
+      if (!(paid > 0))
+        return toast({ title: "Enter the amount received", variant: "destructive" });
+      const all: any[] = [...(action.order.b2g_payment_milestones || [])].sort(
+        (a, b) => Number(a.sequence_no || 0) - Number(b.sequence_no || 0),
+      );
+      const start = Math.max(0, all.findIndex((m) => m.id === actionForm.milestone_id));
+      const order = [...all.slice(start), ...all.slice(0, start)];
+      const due = (m: any) =>
+        Math.max(0, Number(m.amount) + Number(m.gst_amount || 0) - Number(m.amount_received || 0));
+      let left = paid;
+      const parts: { milestone: any; amount: number }[] = [];
+      for (const m of order) {
+        if (left <= 0.005) break;
+        const take = Math.min(left, due(m));
+        if (take > 0) {
+          parts.push({ milestone: m, amount: Math.round(take * 100) / 100 });
+          left -= take;
+        }
+      }
+      if (left > 0.5 || !parts.length)
+        return toast({
+          title: "Receipt is more than what is due",
+          description: `This order has only ${money(paid - left)} left to collect across its milestones. Reduce the amount, or add a milestone for the extra ${money(left)} first.`,
+          variant: "destructive",
         });
+      result = await supabase.from("b2g_payment_receipts" as any).insert(
+        parts.map((p) => ({
+          ...actionForm,
+          milestone_id: p.milestone.id,
+          amount: p.amount,
+          created_by: user?.id,
+        })),
+      );
+      if (!result.error && parts.length > 1)
+        skippedNote = `Split across ${parts.map((p) => `${p.milestone.milestone_name} (${money(p.amount)})`).join(" and ")}.`;
     } else {
       // "To be paid" needs the latest database update; without it the expense is still saved (as paid).
       const saved = await writeWithFallback(

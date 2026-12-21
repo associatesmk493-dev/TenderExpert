@@ -908,12 +908,22 @@ export default function LeadDetail() {
                   <span className="text-xs text-muted-foreground">
                     Total amount (proposal value incl. GST)
                   </span>
-                  <p className="mt-1 rounded-md border bg-slate-50 px-3 py-2 text-sm font-semibold">
-                    {money(proposalTotal)}
-                  </p>
+                  <Input
+                    key={`total-${proposalTotal}`}
+                    className="mt-1 font-semibold"
+                    type="number"
+                    min="0"
+                    defaultValue={proposalTotal || ""}
+                    placeholder="Type the total amount"
+                    onBlur={(e) => {
+                      const total = Number(e.target.value || 0);
+                      if (total === proposalTotal) return;
+                      // The total is typed with GST; work back to the value before GST.
+                      update(commercialPatch(Math.round((total * 100) / (1 + gstRate / 100)) / 100, gstRate));
+                    }}
+                  />
                   <p className="mt-1 text-[10px] text-muted-foreground">
-                    Same as the proposal total above — change the proposal value
-                    or GST to update it.
+                    Type or edit the total including GST — the proposal value before GST updates by itself.
                   </p>
                 </div>
                 <label className="block">

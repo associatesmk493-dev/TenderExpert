@@ -97,7 +97,11 @@ const textList = (value: any): string[] => (Array.isArray(value) ? value.map((en
 const clean = (items: string[]) => items.map((entry) => entry.trim()).filter(Boolean);
 const numberText = (value: any) => (Number(value) > 0 ? String(value) : '');
 
-export default function TenderOpportunities() {
+// Tenders that are approved (or further along) are ready for execution.
+const EXECUTION_STAGES = ['approved', 'tender_called', 'awarded', 'under_process', 'payment_received'];
+const DRAFT_KEY = 'tenderexpert_tender_draft';
+
+export default function TenderOpportunities({ execution = false }: { execution?: boolean } = {}) {
   const { user, profile } = useAuth();
   const { toast } = useToast();
   const { askReason, reasonDialog } = useReasonPrompt();
@@ -120,6 +124,10 @@ export default function TenderOpportunities() {
   const [view, setView] = useState<'projects' | 'companies' | 'parties'>('projects');
   const [stageFilter, setStageFilter] = useState('all');
   const [saving, setSaving] = useState(false);
+  const [pickedTender, setPickedTender] = useState('all');
+  const [partyOptions, setPartyOptions] = useState<string[]>([]);
+  const draftId = editing?.id || 'new';
+  const [draftNote, setDraftNote] = useState(false);
 
   const load = async () => {
     const { data, error } = await supabase.from('tender_opportunities' as any).select('*').order('created_at', { ascending: false });
@@ -129,6 +137,14 @@ export default function TenderOpportunities() {
   };
   useEffect(() => {
     load();
+    // Parties to refer to directly: stage 2 of business development and closed leads.
+    supabase
+      .from('b2g_leads' as any)
+      .select('organization_name')
+      .or('closed_at.not.is.null,and(pipeline.eq.government_business_development,stage.eq.business_assessment)')
+      .order('organization_name')
+      .limit(2000)
+      .then(({ data }) => setPartyOptions(Array.from(new Set(((data as any[]) || []).map((lead) => String(lead.organization_name || '').trim()).filter(Boolean)))));
   }, []);
 
   const months = useMemo(() => Array.from(new Set(rows.map((row) => String(row.month || '').trim()).filter(Boolean))), [rows]);
@@ -140,7 +156,54 @@ export default function TenderOpportunities() {
         (stageFilter === 'all' || row.project_stage === stageFilter) &&
         (!term || [row.tender_title, row.authority_name, row.company_name, row.site_name, row.division, row.contact_no, (row.parties || []).join(' ')].join(' ').toLowerCase().includes(term)),
     );
-  }, [rows, query, monthFilter, stageFilter]);
+  }, [rows, query, monthFilter, stageFilter, execution, pickedTender]);
+
+  // Everything typed in the pop-up is kept on this device while it is open, so closing it by mistake loses nothing.
+  const snapshot = () => ({ form, offices, statusLog, parties, documents, boq, calcs, fees, deptNotes });
+  useEffect(() => {
+    if (!open) return;
+    if (!editing && !(form.site_name || form.authority_name || form.tender_title || form.conversation || form.company_name)) return;
+    const timer = setTimeout(() => {
+      try {
+        const store = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}');
+        store[draftId] = { at: Date.now(), ...snapshot() };
+        localStorage.setItem(DRAFT_KEY, JSON.stringify(store));
+      } catch {
+        /* storage full or blocked — drafting is a convenience */
+      }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [open, draftId, form, offices, statusLog, parties, documents, boq, calcs, fees, deptNotes]);
+  const clearDraft = (id = draftId) => {
+    try {
+      const store = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}');
+      delete store[id];
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(store));
+    } catch {
+      /* ignore */
+    }
+  };
+  const restoreDraft = (id: string, row?: any) => {
+    try {
+      const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}')[id];
+      if (!draft) return false;
+      const saved = row?.updated_at ? new Date(row.updated_at).getTime() : 0;
+      if (id !== 'new' && draft.at < saved) return false;
+      setForm({ ...blankForm(), ...draft.form });
+      setOffices(draft.offices?.length ? draft.offices : ['']);
+      setStatusLog(draft.statusLog?.length ? draft.statusLog : ['']);
+      setParties(draft.parties?.length ? draft.parties : ['']);
+      setDocuments(draft.documents || []);
+      setBoq(draft.boq || toBoqRows([]));
+      setCalcs(draft.calcs || []);
+      setFees(draft.fees || []);
+      setDeptNotes(draft.deptNotes || []);
+      setDraftNote(true);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const set = (key: keyof SheetForm, value: string) => setForm((current) => ({ ...current, [key]: value }));
 
@@ -155,6 +218,8 @@ export default function TenderOpportunities() {
     setCalcs([]);
     setFees([]);
     setDeptNotes([]);
+    setDraftNote(false);
+    restoreDraft('new');
     setOpen(true);
   };
 
@@ -191,6 +256,8 @@ export default function TenderOpportunities() {
     setCalcs(toCalcOptions(row.calculations));
     setFees(toFees(row.success_fees));
     setDeptNotes(toDeptNotes(row.dept_notes));
+    setDraftNote(false);
+    restoreDraft(row.id, row);
     setOpen(true);
   };
 
@@ -280,6 +347,7 @@ export default function TenderOpportunities() {
     }
     const savedId = editing?.id || (result.data as any)?.[0]?.id;
     if (savedId) await syncFeeReminders(savedId, form.site_name.trim() || form.tender_title.trim() || authority, form.company_name.trim(), payload.success_fees);
+    clearDraft();
     toast({ title: editing ? 'Tender updated' : 'Tender added', description: skippedMessage(skipped) });
     setOpen(false);
     load();
@@ -296,6 +364,7 @@ export default function TenderOpportunities() {
       return;
     }
     logDeletion('tender', String(label), reason, editing.lead_id);
+    clearDraft();
     toast({ title: 'Tender deleted' });
     setOpen(false);
     load();
@@ -323,19 +392,36 @@ export default function TenderOpportunities() {
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-bold tracking-wider text-primary">TENDER INTELLIGENCE</p>
-          <h1 className="mt-1 text-3xl font-bold">Tender opportunities</h1>
-          <p className="text-muted-foreground">Current sites — status, parties, documents, BOQ and project calculations in one place</p>
+          <h1 className="mt-1 text-3xl font-bold">{execution ? 'Tender execution' : 'Tender opportunities'}</h1>
+          <p className="text-muted-foreground">{execution ? 'Approved tenders — pick one to run its status, parties, documents, BOQ and payments' : 'Current sites — status, parties, documents, BOQ and project calculations in one place'}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <TenderExcelTools rows={rows} onImported={load} />
-          <Button onClick={openNew}>
-            <Plus className="mr-2 h-4 w-4" />
-            Add tender
-          </Button>
+          {!execution && <TenderExcelTools rows={rows} onImported={load} />}
+          {!execution && (
+            <Button onClick={openNew}>
+              <Plus className="mr-2 h-4 w-4" />
+              Add tender
+            </Button>
+          )}
         </div>
       </div>
 
-      <TenderFeeSummary rows={rows} />
+      {execution && (
+        <div className="mb-4 rounded-xl bg-white p-4 shadow-sm">
+          <span className="text-xs font-medium text-muted-foreground">Approved tender</span>
+          <Select value={pickedTender} onValueChange={setPickedTender}>
+            <SelectTrigger className="mt-1 sm:w-96"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All approved tenders</SelectItem>
+              {rows.filter((row) => EXECUTION_STAGES.includes(row.project_stage)).map((row) => (
+                <SelectItem key={row.id} value={row.id}>{[row.site_name || row.tender_title, row.authority_name].filter(Boolean).join(" · ")}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="mt-1 text-[11px] text-muted-foreground">A tender appears here once its stage in Tender opportunities is Approved or later.</p>
+        </div>
+      )}
+      <TenderFeeSummary rows={execution ? rows.filter((row) => EXECUTION_STAGES.includes(row.project_stage)) : rows} />
 
       <div className="mb-4 flex flex-col gap-3 sm:flex-row">
         <div className="relative flex-1">
@@ -446,8 +532,8 @@ export default function TenderOpportunities() {
         {!list.length && !loading && (
           <div className="rounded-2xl bg-white p-12 text-center">
             <Landmark className="mx-auto mb-2 h-9 w-9 text-muted-foreground" />
-            <p className="font-semibold">No tender opportunities yet</p>
-            <p className="mt-1 text-sm text-muted-foreground">Click “Add tender” to record the first site.</p>
+            <p className="font-semibold">{execution ? 'No approved tenders yet' : 'No tender opportunities yet'}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{execution ? "Set a tender's stage to Approved in Tender opportunities and it will appear here." : 'Click “Add tender” to record the first site.'}</p>
           </div>
         )}
       </div>
@@ -456,7 +542,8 @@ export default function TenderOpportunities() {
         <DialogContent className="max-h-[94vh] overflow-y-auto sm:max-w-5xl">
           <DialogHeader>
             <DialogTitle>{editing ? 'Edit tender opportunity' : 'New tender opportunity'}</DialogTitle>
-            <p className="text-xs text-muted-foreground">One sheet per site — the same details you keep in your Current Sites sheet</p>
+            {draftNote && <p className="text-xs font-medium text-amber-700">Your unsaved entries were restored. <button type="button" className="underline" onClick={() => { clearDraft(); setOpen(false); }}>Discard draft</button></p>}
+            <p className="text-xs text-muted-foreground">Entries are saved on this device as you type. One sheet per site — the same details you keep in your Current Sites sheet</p>
           </DialogHeader>
 
           <Section title="Site details">
@@ -514,7 +601,7 @@ export default function TenderOpportunities() {
           <Section title="Status, parties and documents">
             <div className="grid gap-5 lg:grid-cols-2">
               <ListEditor label="Status" hint="oldest first — the last one shows on the card" items={statusLog} onChange={setStatusLog} placeholder="e.g. BOQ and AR submitted" />
-              <ListEditor label="Parties" hint="vendors / companies involved" items={parties} onChange={setParties} placeholder="Party name" />
+              <ListEditor label="Parties" hint="pick a closed / stage-2 party from the list, or type a new one" items={parties} onChange={setParties} placeholder="Party name" suggestions={partyOptions} />
             </div>
             <div className="mt-5">
               <div className="mb-1.5 flex items-center justify-between">

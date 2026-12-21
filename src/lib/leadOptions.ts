@@ -13,6 +13,7 @@ export const LEAD_SOURCES = [
   'cold_call',
   'cold_email',
   'collaboration',
+  'tender_execution',
   'partner',
   'existing_client',
   'advertisement',

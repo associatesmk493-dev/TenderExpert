@@ -52,6 +52,8 @@ export default function Leads() {
   const { toast } = useToast();
   const [view, setView] = useState<(typeof VIEWS)[number][0]>('new');
   const [pickedView, setPickedView] = useState(false);
+  // Client go-ahead: received (probability 100) or not yet.
+  const [goAheadFilter, setGoAheadFilter] = useState<'all' | 'yes' | 'no'>('all');
   const [layout, setLayout] = useState<'rows' | 'cards'>(() => {
     try {
       return localStorage.getItem(LAYOUT_KEY) === 'cards' ? 'cards' : 'rows';
@@ -73,7 +75,7 @@ export default function Leads() {
     supabase
       .from('b2g_leads' as any)
       .select('*')
-      .order('updated_at', { ascending: false })
+      .order('created_at', { ascending: false })
       .then(({ data }) => {
         setRows(data || []);
         setLoading(false);
@@ -87,9 +89,10 @@ export default function Leads() {
           inLeadsList(x) &&
           (!pipelineFilter || x.pipeline === pipelineFilter) &&
           (!campaignFilter || x.campaign_name === campaignFilter) &&
+          (goAheadFilter === 'all' || (goAheadFilter === 'yes') === (Number(x.probability) >= 100)) &&
           `${x.organization_name} ${x.contact_name} ${x.phone} ${x.industry} ${x.collaboration_partner || ''}`.toLowerCase().includes(q.toLowerCase()),
       ),
-    [rows, q, pipelineFilter, campaignFilter],
+    [rows, q, pipelineFilter, campaignFilter, goAheadFilter],
   );
   const counts = useMemo(
     () => ({
@@ -169,6 +172,12 @@ export default function Leads() {
         <Input className="pl-9 bg-white" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search organization, contact, phone or industry" />
       </div>
 
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted-foreground">Client go-ahead:</span>
+        {([['all', 'All'], ['yes', 'Go-ahead received'], ['no', 'Not yet']] as const).map(([key, label]) => (
+          <Button key={key} size="sm" variant={goAheadFilter === key ? 'default' : 'outline'} onClick={() => setGoAheadFilter(key)}>{label}</Button>
+        ))}
+      </div>
       <PartnerSummary leads={rows} onPick={(name) => { setQ(name); setView('all'); setPickedView(true); }} />
       <div className="mb-5 flex flex-wrap gap-2">
         {VIEWS.map(([key, label]) => (

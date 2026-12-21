@@ -92,6 +92,7 @@ export default function GrowthEngine() {
   const [data, setData] = useState<Data>(emptyData);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const [actionFilter, setActionFilter] = useState<"all" | "Collection" | "Follow-up" | "Task">("all");
   const [error, setError] = useState("");
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
@@ -251,6 +252,17 @@ export default function GrowthEngine() {
       (a, b) => b.value * b.urgency - a.value * a.urgency,
     );
   }, [data, today]);
+
+  const shownActions = useMemo(
+    () => (actionFilter === "all" ? actionRows : actionRows.filter((row) => row.kind === actionFilter)),
+    [actionRows, actionFilter],
+  );
+  // Advance money already received: payments on milestones called Advance, shown order by order.
+  const advanceRows = useMemo(
+    () => data.milestones.filter((row) => /advance/i.test(String(row.milestone_name || "")) && Number(row.amount_received) > 0),
+    [data.milestones],
+  );
+  const advanceTotal = advanceRows.reduce((sum, row) => sum + Number(row.amount_received || 0), 0);
 
   const stats = useMemo(
     () => ({
@@ -468,11 +480,23 @@ export default function GrowthEngine() {
           <Card className="border-0 shadow-sm">
             <CardContent className="p-5">
               <h2 className="font-bold text-lg">Today, overdue and tomorrow</h2>
-              <p className="text-xs text-muted-foreground mb-4">
+              <p className="text-xs text-muted-foreground mb-3">
                 Ranked by money at stake and urgency
               </p>
+              <div className="mb-4 flex flex-wrap gap-2">
+                {([["all", "All"], ["Collection", "Collection"], ["Follow-up", "Follow-up"], ["Task", "Tasks"]] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setActionFilter(value)}
+                    className={`rounded-full px-3 py-1 text-xs font-medium ${actionFilter === value ? "bg-primary text-primary-foreground" : "bg-slate-100 text-muted-foreground"}`}
+                  >
+                    {label} ({value === "all" ? actionRows.length : actionRows.filter((row) => row.kind === value).length})
+                  </button>
+                ))}
+              </div>
               <div className="space-y-2">
-                {actionRows.slice(0, 20).map((row) => (
+                {shownActions.slice(0, 40).map((row) => (
                   <div
                     key={row.id}
                     className="flex items-center gap-3 rounded-xl border p-3"
@@ -500,7 +524,7 @@ export default function GrowthEngine() {
                     )}
                   </div>
                 ))}
-                {!actionRows.length && <Empty text="No pending actions" />}
+                {!shownActions.length && <Empty text="No pending actions" />}
               </div>
             </CardContent>
           </Card>
@@ -525,6 +549,31 @@ export default function GrowthEngine() {
               save={saveExpense}
             />
           </div>
+          <Card className="border-0 shadow-sm">
+            <CardContent className="p-5">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="font-bold">Advance received</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Money already received against milestones named Advance, order by order. Receipts also show in the cash-flow and ageing lists below.
+                  </p>
+                </div>
+                <p className="text-2xl font-extrabold text-emerald-700">{money(advanceTotal)}</p>
+              </div>
+              <div className="mt-3 space-y-2">
+                {advanceRows.map((row) => (
+                  <div key={row.id} className="flex items-center gap-3 border-b pb-2 text-sm">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold truncate">{row.b2g_projects?.b2g_leads?.organization_name || row.b2g_projects?.project_name}</p>
+                      <p className="text-xs text-muted-foreground truncate">{row.b2g_projects?.project_name} · {row.milestone_name}</p>
+                    </div>
+                    <strong className="text-emerald-700">{money(Number(row.amount_received))}</strong>
+                  </div>
+                ))}
+                {!advanceRows.length && <Empty text="No advance received yet" />}
+              </div>
+            </CardContent>
+          </Card>
           <div className="grid xl:grid-cols-2 gap-4">
             <Card className="border-0 shadow-sm">
               <CardContent className="p-5">
