@@ -35,7 +35,7 @@ import OrderEntries from "@/components/OrderEntries";
 import { useReasonPrompt } from "@/components/ReasonDialog";
 import { logDeletion } from "@/lib/deletionLog";
 import { writeWithFallback, skippedMessage } from "@/lib/writeWithFallback";
-import { ORDER_STATUS, PAYMENT_MODELS, completionWarning, money, nextOrderNumber, payLabel, statusLabel, statusPatch } from "@/lib/orders";
+import { ORDER_STATUS, PAYMENT_MODELS, buildSchedule, completionWarning, money, nextOrderNumber, payLabel, statusLabel, statusPatch } from "@/lib/orders";
 const nice = (v: string) =>
   v?.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const blankOrder = {
@@ -44,11 +44,31 @@ const blankOrder = {
   scope: "",
   payment_model: "80_20",
   contract_value: "",
+  gst_rate: "18",
   estimated_cost: "",
   start_date: "",
   target_completion_date: "",
   expected_close_date: "",
 };
+function GstSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {Array.from(new Set(["0", "5", "12", "18", "28", value])).map((r) => <SelectItem key={r} value={r}>{r === "0" ? "No GST" : `GST ${r}%`}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
+}
+function ScheduleHint({ value, rate, advance }: { value: number; rate: number; advance: number }) {
+  const total = value * (1 + rate / 100);
+  return (
+    <p className="text-xs text-muted-foreground">
+      Total with GST: <b>{money(total)}</b>
+      {advance > 0 && ` · follows the lead's terms: ${advance}% (${money((total * advance) / 100)}) first`}
+    </p>
+  );
+}
 export default function LeadOrdersManager({
   leadId,
   organizationName,
@@ -66,7 +86,8 @@ export default function LeadOrdersManager({
     [actionForm, setActionForm] = useState<any>({}),
     [editing, setEditing] = useState<any | null>(null),
     [editForm, setEditForm] = useState<any>(blankOrder),
-    [expenses, setExpenses] = useState<any[]>([]);
+    [expenses, setExpenses] = useState<any[]>([]),
+    [terms, setTerms] = useState({ gst: "18", advance: 0 });
   const { askReason, reasonDialog } = useReasonPrompt();
   const load = () =>
     Promise.all([
@@ -91,6 +112,17 @@ export default function LeadOrdersManager({
   useEffect(() => {
     load();
   }, [leadId]);
+  // GST rate and payment terms agreed on the lead are what a new order starts with.
+  const loadTerms = async () => {
+    const { data } = await supabase.from("b2g_leads" as any).select("*").eq("id", leadId).single();
+    const lead = data as any;
+    const next = { gst: String(Number(lead?.proposal_gst_rate ?? 18)), advance: Number(lead?.advance_percent) || 0 };
+    setTerms(next);
+    setForm((f) => ({ ...f, gst_rate: next.gst, payment_model: next.advance ? "milestone" : f.payment_model }));
+  };
+  useEffect(() => {
+    if (open) loadTerms();
+  }, [open, leadId]);
   // Order numbers are suggested automatically (next ORD-number across all orders); the person can still change it.
   useEffect(() => {
     if (open && !form.order_number) nextOrderNumber().then((n) => setForm((f) => (f.order_number ? f : { ...f, order_number: n })));
@@ -119,9 +151,10 @@ export default function LeadOrdersManager({
   };
 
   const beginEdit = (order: any) => {
+    loadTerms();
     setEditForm({
       order_number: order.order_number || "", project_name: order.project_name || "", scope: order.scope || "", payment_model: order.payment_model,
-      contract_value: String(order.contract_value ?? ""), estimated_cost: String(order.estimated_cost ?? ""), start_date: order.start_date || "",
+      contract_value: String(order.contract_value ?? ""), gst_rate: String(Number(order.gst_rate ?? 18)), estimated_cost: String(order.estimated_cost ?? ""), start_date: order.start_date || "",
       target_completion_date: order.target_completion_date || "", expected_close_date: order.expected_close_date || "",
     });
     setEditing(order);
@@ -131,10 +164,10 @@ export default function LeadOrdersManager({
     const f = editForm, o = editing, fig = figures(o);
     const patch = {
       order_number: f.order_number.trim() || null, project_name: f.project_name.trim(), scope: f.scope || null, payment_model: f.payment_model,
-      contract_value: Number(f.contract_value || 0), estimated_cost: Number(f.estimated_cost || 0),
+      contract_value: Number(f.contract_value || 0), gst_rate: Number(f.gst_rate), estimated_cost: Number(f.estimated_cost || 0),
       start_date: f.start_date || null, target_completion_date: f.target_completion_date || null, expected_close_date: f.expected_close_date || null,
     };
-    const scheduleChanged = patch.payment_model !== o.payment_model || patch.contract_value !== Number(o.contract_value) || patch.start_date !== (o.start_date || null) || patch.target_completion_date !== (o.target_completion_date || null);
+    const scheduleChanged = patch.payment_model !== o.payment_model || patch.contract_value !== Number(o.contract_value) || patch.gst_rate !== Number(o.gst_rate ?? 18) || patch.start_date !== (o.start_date || null) || patch.target_completion_date !== (o.target_completion_date || null);
     const { result, skipped } = await writeWithFallback((body) => supabase.from("b2g_projects" as any).update(body).eq("id", o.id), patch);
     if (result.error) return toast({ title: "Order not saved", description: /order_number|duplicate|unique/i.test(result.error.message) ? "Another order of this client already uses that order number." : result.error.message, variant: "destructive" });
     let note = skippedMessage(skipped);
@@ -143,8 +176,8 @@ export default function LeadOrdersManager({
       else {
         // Nothing received yet, so the payment schedule can safely be rebuilt from the new value and terms.
         await supabase.from("b2g_payment_milestones" as any).delete().eq("project_id", o.id);
-        await supabase.rpc("generate_payment_milestones" as any, { target_project: o.id });
-        note = "Payment schedule rebuilt from the new value and terms.";
+        const failed = await buildSchedule({ ...patch, id: o.id }, terms.advance);
+        note = failed ? `Order saved, but the payment schedule could not be rebuilt: ${failed}` : "Payment schedule rebuilt from the new value, GST and terms.";
       }
     }
     setEditing(null);
@@ -174,6 +207,7 @@ export default function LeadOrdersManager({
         ...form,
         lead_id: leadId,
         contract_value: Number(form.contract_value || 0),
+        gst_rate: Number(form.gst_rate),
         estimated_cost: Number(form.estimated_cost || 0),
         start_date: form.start_date || null,
         target_completion_date: form.target_completion_date || null,
@@ -188,12 +222,20 @@ export default function LeadOrdersManager({
         description: error.message,
         variant: "destructive",
       });
-    await supabase.rpc("generate_payment_milestones" as any, {
-      target_project: (data as any).id,
-    });
+    const failed = await buildSchedule(
+      {
+        id: (data as any).id,
+        payment_model: form.payment_model,
+        contract_value: Number(form.contract_value || 0),
+        gst_rate: Number(form.gst_rate),
+        start_date: form.start_date || null,
+        target_completion_date: form.target_completion_date || null,
+      },
+      terms.advance,
+    );
     setOpen(false);
     setForm(blankOrder);
-    toast({ title: "Order and payment schedule created" });
+    toast(failed ? { title: "Order created without a payment schedule", description: failed, variant: "destructive" } : { title: "Order and payment schedule created" });
     load();
   };
   const begin = (type: string, order: any) => {
@@ -385,12 +427,13 @@ export default function LeadOrdersManager({
                     </Select>
                     <Input
                       type="number"
-                      placeholder="Order value"
+                      placeholder="Order value (before GST)"
                       value={form.contract_value}
                       onChange={(e) =>
                         setForm({ ...form, contract_value: e.target.value })
                       }
                     />
+                    <GstSelect value={form.gst_rate} onChange={(v) => setForm({ ...form, gst_rate: v })} />
                     <Input
                       type="number"
                       placeholder="Estimated cost"
@@ -430,6 +473,7 @@ export default function LeadOrdersManager({
                       }
                     />
                   </div>
+                  <ScheduleHint value={Number(form.contract_value || 0)} rate={Number(form.gst_rate)} advance={form.payment_model === "milestone" ? terms.advance : 0} />
                   <Button
                     className="w-full"
                     disabled={!form.project_name || !form.contract_value}
@@ -749,7 +793,8 @@ export default function LeadOrdersManager({
                     {PAYMENT_MODELS.map((v) => <SelectItem key={v} value={v}>{payLabel(v)}</SelectItem>)}
                   </SelectContent>
                 </Select>
-                <Input type="number" placeholder="Order value" value={editForm.contract_value} onChange={(e) => setEditForm({ ...editForm, contract_value: e.target.value })} />
+                <Input type="number" placeholder="Order value (before GST)" value={editForm.contract_value} onChange={(e) => setEditForm({ ...editForm, contract_value: e.target.value })} />
+                <GstSelect value={editForm.gst_rate} onChange={(v) => setEditForm({ ...editForm, gst_rate: v })} />
                 <Input type="number" placeholder="Estimated cost" value={editForm.estimated_cost} onChange={(e) => setEditForm({ ...editForm, estimated_cost: e.target.value })} />
                 <Input type="date" title="Expected close" value={editForm.expected_close_date} onChange={(e) => setEditForm({ ...editForm, expected_close_date: e.target.value })} />
                 <Input type="date" title="Start date" value={editForm.start_date} onChange={(e) => setEditForm({ ...editForm, start_date: e.target.value })} />

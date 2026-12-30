@@ -11,6 +11,38 @@ const MODEL_LABEL: Record<string, string> = {
 };
 export const payLabel = (model?: string | null) => MODEL_LABEL[model || ''] || String(model || '—').replace(/_/g, ' ');
 
+const paise = (v: number) => Math.round(v * 100) / 100;
+export const gstOn = (amount: number, rate: number) => paise((amount * rate) / 100);
+/** Payment rows for an order that follows the lead's terms (e.g. 40% advance), with GST on each row. */
+export function termsSchedule(value: number, rate: number, advancePct: number) {
+  const advance = paise((value * advancePct) / 100);
+  const rows = advancePct >= 100
+    ? [{ milestone_name: 'Project payment', sequence_no: 1, percentage: 100, amount: paise(value) }]
+    : [
+        { milestone_name: 'Advance', sequence_no: 1, percentage: advancePct, amount: advance },
+        { milestone_name: 'Final balance', sequence_no: 2, percentage: 100 - advancePct, amount: paise(value - advance) },
+      ];
+  return rows.map((r) => ({ ...r, gst_amount: gstOn(r.amount, rate) }));
+}
+
+/** Creates the payment schedule of an order that has none. The database function leaves GST out, so it is added here. */
+export async function buildSchedule(order: { id: string; payment_model: string; contract_value: number; gst_rate: number; start_date: string | null; target_completion_date: string | null }, advancePct: number): Promise<string | null> {
+  const table = () => supabase.from('b2g_payment_milestones' as any);
+  if (order.payment_model === 'milestone' && advancePct > 0) {
+    const rows = termsSchedule(order.contract_value, order.gst_rate, advancePct).map((r) => ({ ...r, project_id: order.id, due_date: r.sequence_no === 1 && advancePct < 100 ? order.start_date : order.target_completion_date }));
+    return (await table().insert(rows as any)).error?.message ?? null;
+  }
+  const made = await supabase.rpc('generate_payment_milestones' as any, { target_project: order.id });
+  if (made.error) return made.error.message;
+  const { data, error } = await table().select('id,amount').eq('project_id', order.id);
+  if (error) return error.message;
+  for (const m of (data as any[]) || []) {
+    const saved = await table().update({ gst_amount: gstOn(Number(m.amount), order.gst_rate) } as any).eq('id', m.id);
+    if (saved.error) return saved.error.message;
+  }
+  return null;
+}
+
 export const ORDER_STATUS = ['planned', 'active', 'on_hold', 'completed', 'cancelled'] as const;
 export const statusLabel = (s?: string | null) => String(s || 'planned').replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 

@@ -143,6 +143,7 @@ export default function LeadDetail() {
   const [lead, setLead] = useState<any>(null),
     [acts, setActs] = useState<any[]>([]),
     [paymentsReceived, setPaymentsReceived] = useState(0),
+    [ordersTotal, setOrdersTotal] = useState(0),
     [note, setNote] = useState("");
   const load = async () => {
     const [l, a, p] = await Promise.all([
@@ -158,11 +159,17 @@ export default function LeadDetail() {
         .order("created_at", { ascending: false }),
       supabase
         .from("b2g_projects" as any)
-        .select("b2g_payment_milestones(amount_received)")
+        .select("b2g_payment_milestones(amount,gst_amount,amount_received)")
         .eq("lead_id", id),
     ]);
     setLead(l.data);
     setActs(a.data || []);
+    // What all orders of this lead add up to (with GST), so the fund flow matches the order cards.
+    setOrdersTotal(
+      ((p.data as any[]) || [])
+        .flatMap((project) => project.b2g_payment_milestones || [])
+        .reduce((sum: number, m: any) => sum + Number(m.amount || 0) + Number(m.gst_amount || 0), 0),
+    );
     setPaymentsReceived(
       ((p.data as any[]) || []).reduce(
         (sum, project) =>
@@ -282,6 +289,7 @@ export default function LeadDetail() {
     100;
   const receivedShown =
     paymentsReceived > 0 ? paymentsReceived : Number(lead.received_amount || 0);
+  const fundTotal = ordersTotal > 0 ? ordersTotal : proposalTotal;
   const goAhead = Number(lead.probability) >= 100;
   // Payment terms: the share of the total the client pays up front (advance / first payment). Empty = custom amount.
   const advancePct = Number(lead.advance_percent) > 0 ? Number(lead.advance_percent) : 0;
@@ -904,6 +912,15 @@ export default function LeadDetail() {
               </p>
               <div className="mt-5 space-y-3 border-t pt-4">
                 <h3 className="text-sm font-bold">Fund flow</h3>
+                {ordersTotal > 0 ? (
+                  <div>
+                    <span className="text-xs text-muted-foreground">Total amount (all orders incl. GST)</span>
+                    <p className="mt-1 rounded-md border bg-slate-50 px-3 py-2 text-sm font-semibold">{money(ordersTotal)}</p>
+                    <p className="mt-1 text-[10px] text-muted-foreground">
+                      Added up from the payment schedules of this client's orders. To change it, edit the order.
+                    </p>
+                  </div>
+                ) : (
                 <div>
                   <span className="text-xs text-muted-foreground">
                     Total amount (proposal value incl. GST)
@@ -926,6 +943,7 @@ export default function LeadDetail() {
                     Type or edit the total including GST — the proposal value before GST updates by itself.
                   </p>
                 </div>
+                )}
                 <label className="block">
                   <span className="text-xs text-muted-foreground">
                     Amount received so far
@@ -953,9 +971,9 @@ export default function LeadDetail() {
                 </label>
                 <div className="rounded-xl bg-slate-50 p-3">
                   <p
-                    className={`font-bold ${proposalTotal - receivedShown > 0 ? "text-rose-700" : "text-emerald-700"}`}
+                    className={`font-bold ${fundTotal - receivedShown > 0 ? "text-rose-700" : "text-emerald-700"}`}
                   >
-                    {money(Math.max(0, proposalTotal - receivedShown))}
+                    {money(Math.max(0, fundTotal - receivedShown))}
                   </p>
                   <p className="text-[10px] text-muted-foreground">
                     Balance payment
@@ -964,7 +982,7 @@ export default function LeadDetail() {
                     <div
                       className="h-full bg-emerald-500"
                       style={{
-                        width: `${Math.min(100, proposalTotal > 0 ? (receivedShown * 100) / proposalTotal : 0)}%`,
+                        width: `${Math.min(100, fundTotal > 0 ? (receivedShown * 100) / fundTotal : 0)}%`,
                       }}
                     />
                   </div>

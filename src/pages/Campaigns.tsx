@@ -185,12 +185,12 @@ const Campaigns = () => {
     const realPhone = (value: string) => (String(value || '').startsWith('NOPHONE_') ? '' : String(value || ''));
     const extra = (lead: any, i: number) => (Array.isArray(lead.contacts) ? lead.contacts[i] : null) || {};
     const header = [
-      'campaign_name', 'organization_name', 'contact_person', 'designation', 'phone', 'email', 'website', 'gst_number', 'industry', 'city', 'state',
+      'campaign_name', 'organization_name', 'contact_person', 'designation', 'phone', 'email', 'website', 'gst_number', 'industry', 'address', 'city', 'state',
       'pipeline', 'services', 'heat', 'proposal_value', 'gst_rate', 'expected_close_date', 'next_follow_up_date', 'boq_link', 'event_name', 'notes',
       'contact2_name', 'contact2_designation', 'contact2_phone', 'contact2_email', 'contact3_name', 'contact3_designation', 'contact3_phone', 'contact3_email', 'campaign_status',
     ];
     const body = rows.map((lead) => [
-      lead.campaign_name, lead.organization_name, lead.contact_name, lead.contact_designation, realPhone(lead.phone), lead.email, lead.website, lead.gst_number, lead.industry, lead.city, lead.state,
+      lead.campaign_name, lead.organization_name, lead.contact_name, lead.contact_designation, realPhone(lead.phone), lead.email, lead.website, lead.gst_number, lead.industry, lead.address, lead.city, lead.state,
       lead.pipeline, Array.isArray(lead.service_interest) ? lead.service_interest.join(', ') : '', lead.heat, lead.proposal_value || '', lead.proposal_gst_rate ?? '',
       lead.expected_close_date ? String(lead.expected_close_date).slice(0, 10) : '', lead.next_follow_up_at ? String(lead.next_follow_up_at).slice(0, 10) : '', lead.boq_link, lead.event_name, lead.notes,
       extra(lead, 0).name, extra(lead, 0).designation, extra(lead, 0).phone, extra(lead, 0).email, extra(lead, 1).name, extra(lead, 1).designation, extra(lead, 1).phone, extra(lead, 1).email,

@@ -25,7 +25,7 @@ interface ParsedLead {
   assigned_to_name?: string;
   assigned_to_email?: string;
   designation?: string; website?: string; city?: string; state?: string;
-  pipeline?: string; heat?: string; gst_rate?: string; gst_number?: string;
+  pipeline?: string; heat?: string; gst_rate?: string; gst_number?: string; address?: string;
   expected_close_date?: string; next_follow_up?: string;
   boq_link?: string; event_name?: string;
   extra_contacts?: { name: string; designation: string; phone: string; email: string; note: string }[];
@@ -42,7 +42,7 @@ type LeadField =
   | 'notes' | 'budget' | 'region' | 'business_type' | 'industry'
   | 'owner_name' | 'company' | 'quoted_amount'
   | 'funnel_stage' | 'lead_type' | 'assigned_to_name' | 'assigned_to_email'
-  | 'designation' | 'website' | 'city' | 'state' | 'pipeline' | 'heat'
+  | 'designation' | 'website' | 'address' | 'city' | 'state' | 'pipeline' | 'heat'
   | 'gst_rate' | 'gst_number' | 'expected_close_date' | 'next_follow_up'
   | 'boq_link' | 'event_name' | ExtraContactField | 'ignore';
 
@@ -55,6 +55,7 @@ const FIELD_OPTIONS: { value: LeadField; label: string; required?: boolean }[] =
   { value: 'email', label: 'Email' },
   { value: 'website', label: 'Website' },
   { value: 'gst_number', label: 'GST Number' },
+  { value: 'address', label: 'Address' },
   { value: 'city', label: 'City' },
   { value: 'state', label: 'State' },
   { value: 'pipeline', label: 'Pipeline (Brand Approval / Govt BD / Tender)' },
@@ -150,18 +151,18 @@ const parseBusinessType = (raw: string): string | null => {
 // Same fields as "Add opportunity", in the same order, so the sheet can be filled in and imported as it is.
 const SAMPLE_HEADERS = [
   'organization_name', 'contact_person', 'designation', 'phone', 'email', 'website', 'gst_number',
-  'industry', 'city', 'state', 'pipeline', 'services', 'heat', 'proposal_value', 'gst_rate',
+  'industry', 'address', 'city', 'state', 'pipeline', 'services', 'heat', 'proposal_value', 'gst_rate',
   'expected_close_date', 'next_follow_up_date', 'boq_link', 'event_name', 'notes',
   'contact2_name', 'contact2_designation', 'contact2_phone', 'contact2_email',
   'contact3_name', 'contact3_designation', 'contact3_phone', 'contact3_email',
 ];
 const SAMPLE_ROWS = [
   ['AquaTech Industries Pvt Ltd', 'Rahul Sharma', 'Branch Head', '9876543210', 'rahul@aquatech.in', 'www.aquatech.in', '07ABCDE1234F1Z5',
-    'Water & Wastewater', 'Noida', 'Uttar Pradesh', 'Brand Approval', 'CPWD Class Registration', 'warm', '250000', '18',
+    'Water & Wastewater', 'B-12, Sector 63', 'Noida', 'Uttar Pradesh', 'Brand Approval', 'CPWD Class Registration', 'warm', '250000', '18',
     '2026-12-31', '2026-11-05', 'https://drive.google.com/your-link', 'Raipur Exhibition 2026', 'Requires government product approval',
     'Neha Verma', 'Director', '9812345678', 'neha@aquatech.in', '', '', '', ''],
   ['InfraBuild Solutions', 'Priya Singh', 'Procurement Manager', '8765432109', 'priya@infrabuild.in', '', '',
-    'Infrastructure', 'Jaipur', 'Rajasthan', 'Tender Consultancy', 'Tender Consultancy', 'hot', '500000', '18',
+    'Infrastructure', '', 'Jaipur', 'Rajasthan', 'Tender Consultancy', 'Tender Consultancy', 'hot', '500000', '18',
     '', '2026-11-02', '', '', 'Interested in upcoming state tenders',
     '', '', '', '', '', '', '', ''],
 ];
@@ -242,6 +243,7 @@ const autoDetect = (header: string): LeadField => {
     return `contact${extra[1]}_${kind}` as LeadField;
   }
   if (!n.includes('assign') && !n.includes('manager') && (n.includes('email') || n.includes('mail'))) return 'email';
+  if (n.includes('address') && !n.includes('assign') && !n.includes('web')) return 'address';
   if (/\bgstin\b|gst (number|no)|gst ?in/.test(n)) return 'gst_number';
   if (/gst (rate|percent)|^gst$|gst ?%/.test(n)) return 'gst_rate';
   if (n.includes('boq') || n.includes('drive link')) return 'boq_link';
@@ -367,6 +369,7 @@ const ImportLeads = () => {
       return {
         designation: get('designation', cols) || undefined,
         website: get('website', cols) || undefined,
+        address: get('address', cols) || undefined,
         city: get('city', cols) || undefined,
         state: get('state', cols) || undefined,
         pipeline: parsePipeline(get('pipeline', cols)) ?? undefined,
@@ -569,6 +572,7 @@ const ImportLeads = () => {
             pipeline: l.pipeline || 'brand_approval',
             stage: l.pipeline === 'tender_consultancy' ? 'tender_identified' : (l.pipeline && l.pipeline !== 'brand_approval' ? 'new_lead' : stageMap[l.funnel_stage || ''] || 'new_lead'),
             website: l.website || null,
+            address: l.address || null,
             city: l.city || null,
             state: l.state || null,
             gst_number: l.gst_number || null,
