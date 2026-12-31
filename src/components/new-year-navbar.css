@@ -1,0 +1,167 @@
+/* New Year navbar (ivory and gold). Everything is scoped to header.ny-navbar. */
+
+header.ny-navbar {
+  --ny-x: 0;
+  --ny-y: 0;
+  --ny-gold: #97722a;
+  --ny-line: #c29a45;
+  --ny-line-soft: #e3c67c;
+  --ny-ink: #1d1a2e;
+  background: linear-gradient(100deg, #fffdf8, #fbf5e8 50%, #fffdf8);
+  border: 1px solid #eadfc4;
+  box-shadow: 0 4px 16px rgba(151, 114, 42, 0.14);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  /* Max 5deg up/down; sideways is kept smaller because the bar is so wide. */
+  transform: perspective(900px) rotateX(calc(var(--ny-y) * -5deg)) rotateY(calc(var(--ny-x) * 1.2deg));
+  transition: transform 0.25s ease-out;
+}
+
+.dark header.ny-navbar {
+  --ny-gold: #d9b86c;
+  --ny-line: #d9b86c;
+  --ny-line-soft: #f3dfa8;
+  --ny-ink: #f1ecdf;
+  background: linear-gradient(100deg, #0d1430, #18234a 50%, #0d1430);
+  border-color: rgba(217, 184, 108, 0.28);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+
+/* The existing navbar title and icons, recoloured so they stay readable on both backgrounds. */
+header.ny-navbar button,
+header.ny-navbar button svg,
+header.ny-navbar .ny-title { color: var(--ny-ink); }
+header.ny-navbar .ny-subtitle { color: var(--ny-gold); }
+header.ny-navbar button:hover { background-color: rgba(194, 154, 69, 0.16); }
+/* Keep the unread count white on its red badge. */
+header.ny-navbar button span { color: #fff; }
+
+/* Existing controls sit above the decoration. */
+header.ny-navbar > :not(.ny-decor) { position: relative; z-index: 2; }
+
+.ny-decor,
+.ny-backdrop { position: absolute; inset: 0; pointer-events: none; }
+.ny-decor { z-index: 1; }
+.ny-backdrop { overflow: hidden; }
+.ny-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.ny-edge {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 1.5px;
+  background: linear-gradient(90deg, transparent, var(--ny-line) 22%, var(--ny-line-soft) 50%, var(--ny-line) 78%, transparent);
+}
+
+.ny-sweep {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 160px;
+  background: linear-gradient(100deg, transparent, rgba(227, 198, 124, 0.28), rgba(255, 255, 255, 0.55), rgba(227, 198, 124, 0.28), transparent);
+  transform: translateX(-100%);
+  animation: ny-sweep 7s ease-in-out infinite;
+}
+.dark .ny-sweep {
+  background: linear-gradient(100deg, transparent, rgba(217, 184, 108, 0.16), rgba(241, 236, 223, 0.12), transparent);
+}
+
+.ny-greeting {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+  line-height: 1;
+  transform: translate(calc(-50% + var(--ny-x) * -7px), calc(-50% + var(--ny-y) * -2px));
+  transition: transform 0.25s ease-out;
+}
+
+.ny-words { display: flex; align-items: baseline; gap: 10px; }
+.ny-hello,
+.ny-year { font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif; }
+.ny-hello { font-style: italic; font-weight: 500; font-size: 21px; color: var(--ny-ink); }
+.ny-year {
+  display: flex;
+  gap: 0.18em;
+  font-weight: 600;
+  font-size: 19px;
+  font-variant-numeric: lining-nums;
+  color: var(--ny-gold);
+  perspective: 160px;
+}
+.ny-year > span { display: inline-block; animation: ny-flip 6s ease-out infinite backwards; }
+
+.ny-rule { width: 44px; height: 1px; }
+.ny-rule-left { background: linear-gradient(90deg, transparent, var(--ny-line)); }
+.ny-rule-right { background: linear-gradient(90deg, var(--ny-line), transparent); }
+
+/* 3D gyroscope of thin gold rings. */
+.ny-gyro {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  transform-style: preserve-3d;
+  animation: ny-gyro 14s linear infinite;
+  transform: rotateX(62deg) rotateY(18deg);
+}
+.ny-gyro i {
+  position: absolute;
+  inset: 1px;
+  border: 1px solid var(--ny-line);
+  border-radius: 50%;
+}
+.ny-gyro i:nth-child(2) { transform: rotateY(60deg); border-color: var(--ny-gold); }
+.ny-gyro i:nth-child(3) { transform: rotateX(72deg); border-color: var(--ny-line-soft); }
+.ny-gyro b {
+  position: absolute;
+  inset: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff8e1, var(--ny-line-soft) 55%, var(--ny-line));
+  box-shadow: 0 0 9px 2px rgba(227, 198, 124, 0.85);
+}
+
+@keyframes ny-gyro {
+  from { transform: rotateX(62deg) rotateY(18deg) rotateZ(0deg); }
+  to { transform: rotateX(62deg) rotateY(378deg) rotateZ(360deg); }
+}
+@keyframes ny-flip {
+  0% { transform: rotateX(-90deg); opacity: 0; }
+  11%, 100% { transform: rotateX(0deg); opacity: 1; }
+}
+@keyframes ny-sweep {
+  0% { left: 0; transform: translateX(-100%); }
+  34%, 100% { left: 100%; transform: translateX(0); }
+}
+
+/* The desktop sidebar takes space too, so these follow the window width. */
+@media (max-width: 899px) {
+  .ny-greeting { gap: 8px; }
+  .ny-gyro,
+  .ny-rule { display: none; }
+  .ny-hello { font-size: 19px; }
+  .ny-year { font-size: 17px; }
+}
+
+/* Phones: greeting and year only, stacked in the space between the logo and the buttons. */
+@media (max-width: 599px) {
+  .ny-words { flex-direction: column; align-items: center; gap: 3px; }
+  .ny-hello { font-size: 16px; }
+  .ny-year { font-size: 13px; }
+}
+@media (max-width: 419px) {
+  header.ny-navbar .ny-brand-text { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  header.ny-navbar,
+  .ny-greeting { transition: none; }
+  header.ny-navbar { transform: none; }
+  .ny-greeting { transform: translate(-50%, -50%); }
+  .ny-year > span,
+  .ny-gyro { animation: none; }
+  .ny-sweep,
+  .ny-canvas { display: none; }
+}
