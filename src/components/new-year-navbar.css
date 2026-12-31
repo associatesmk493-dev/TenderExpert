@@ -80,14 +80,15 @@ header.ny-navbar > :not(.ny-decor) { position: relative; z-index: 2; }
 }
 
 .ny-words { display: flex; align-items: baseline; gap: 10px; }
+/* The app's own font, so the greeting matches the rest of the screen. */
 .ny-hello,
-.ny-year { font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif; }
-.ny-hello { font-style: italic; font-weight: 500; font-size: 21px; color: var(--ny-ink); }
+.ny-year { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+.ny-hello { font-weight: 700; font-size: 18px; letter-spacing: -0.01em; color: var(--ny-ink); }
 .ny-year {
   display: flex;
   gap: 0.18em;
-  font-weight: 600;
-  font-size: 19px;
+  font-weight: 800;
+  font-size: 18px;
   font-variant-numeric: lining-nums;
   color: var(--ny-gold);
   perspective: 160px;
@@ -141,15 +142,15 @@ header.ny-navbar > :not(.ny-decor) { position: relative; z-index: 2; }
   .ny-greeting { gap: 8px; }
   .ny-gyro,
   .ny-rule { display: none; }
-  .ny-hello { font-size: 19px; }
-  .ny-year { font-size: 17px; }
+  .ny-hello { font-size: 16px; }
+  .ny-year { font-size: 16px; }
 }
 
 /* Phones: greeting and year only, stacked in the space between the logo and the buttons. */
 @media (max-width: 599px) {
   .ny-words { flex-direction: column; align-items: center; gap: 3px; }
-  .ny-hello { font-size: 16px; }
-  .ny-year { font-size: 13px; }
+  .ny-hello { font-size: 14px; }
+  .ny-year { font-size: 12px; }
 }
 @media (max-width: 419px) {
   header.ny-navbar .ny-brand-text { display: none; }

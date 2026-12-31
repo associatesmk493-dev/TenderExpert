@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import './new-year-navbar.css';
 
-const FONT_URL = 'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;1,500;1,600&display=swap';
 const BURST_EVERY = 1500;
 const SPARKS = 70;
 
@@ -171,14 +170,6 @@ export default function NewYearDecor({ year }: { year: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useFireworks(canvas);
   useTilt(root);
-
-  useEffect(() => {
-    if (document.querySelector(`link[href="${FONT_URL}"]`)) return;
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = FONT_URL;
-    document.head.appendChild(link);
-  }, []);
 
   return (
     <div ref={root} className="ny-decor">
